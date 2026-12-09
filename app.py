@@ -1,19 +1,22 @@
 # презентация проекта: streamlit run app.py
 
 import json
+from collections import Counter
 from pathlib import Path
 
+import altair as alt
 import joblib
-import numpy as np
 import pandas as pd
 import streamlit as st
 
-from preprocessing import LABELS, clean_text, preprocess_classic
+from preprocessing import LABELS, preprocess_classic
 
 st.set_page_config(page_title="Тональность отзывов", page_icon="💬", layout="wide")
 
 MODEL_NAMES = {"svm": "TF-IDF + SVM", "logreg": "TF-IDF + LogReg", "lstm": "BiLSTM"}
 EMOJI = {"негатив": "🔴", "нейтрально": "⚪", "позитив": "🟢"}
+ORDER = ["негатив", "нейтрально", "позитив"]
+CLASS_COLOR = alt.Scale(domain=ORDER, range=["#d9534f", "#9e9e9e", "#5cb85c"])
 
 
 @st.cache_data
@@ -59,23 +62,74 @@ def predict_all(text):
     return res
 
 
+# --- данные для графиков считаем один раз и кэшируем ---
+
+@st.cache_data
+def eda_tables():
+    d = load_data()
+    df = pd.concat([x.assign(выборка=s) for s, x in d.items()])
+    df["класс"] = df["label"].map(LABELS)
+    df["слов"] = df["text_clean"].str.split().str.len()
+
+    counts = df.groupby(["выборка", "класс"]).size().reset_index(name="отзывов")
+
+    # доля отзывов каждой длины внутри класса (до 80 слов, шаг 2)
+    short = df[df["слов"] <= 80].copy()
+    short["длина"] = short["слов"] // 2 * 2
+    lengths = short.groupby(["класс", "длина"]).size().reset_index(name="n")
+    lengths["доля"] = lengths["n"] / lengths["класс"].map(df["класс"].value_counts())
+    medians = df.groupby("класс")["слов"].median()
+
+    top = []
+    train = d["train"]
+    for cls in ORDER:
+        words = Counter()
+        for t in train.loc[train["label"].map(LABELS) == cls, "text_lemma"]:
+            words.update(t.split())
+        for w, n in words.most_common(15):
+            top.append({"класс": cls, "слово": w, "встречается": n})
+    return counts, lengths, medians, pd.DataFrame(top)
+
+
+@st.cache_data
+def confusion(name):
+    pred = pd.read_csv(f"results/{name}_test_pred.csv")
+    cm = pd.crosstab(pred["label"].map(LABELS), pred["pred"].map(LABELS))
+    cm = cm.reindex(index=ORDER, columns=ORDER, fill_value=0)
+    long = cm.stack().reset_index()
+    long.columns = ["на самом деле", "предсказано", "отзывов"]
+    long["доля"] = long["отзывов"] / long["на самом деле"].map(cm.sum(axis=1))
+    return long
+
+
+def cm_chart(name, f1):
+    cm = confusion(name)
+    title = alt.Title(MODEL_NAMES[name], subtitle=f"macro-F1 = {f1:.3f}", subtitleColor="#9e9e9e")
+    base = alt.Chart(cm, title=title).encode(
+        x=alt.X("предсказано:N", sort=ORDER, axis=alt.Axis(labelAngle=0, orient="top")),
+        y=alt.Y("на самом деле:N", sort=ORDER),
+    )
+    tooltip = ["на самом деле", "предсказано", "отзывов", alt.Tooltip("доля:Q", format=".1%")]
+    heat = base.mark_rect().encode(color=alt.Color("доля:Q", scale=alt.Scale(scheme="blues", domain=[0, 1]),
+                                                   legend=None), tooltip=tooltip)
+    text = base.mark_text(fontSize=15).encode(
+        text=alt.Text("доля:Q", format=".0%"),
+        color=alt.condition(alt.datum["доля"] > 0.5, alt.value("white"), alt.value("black")),
+        tooltip=tooltip,
+    )
+    return (heat + text).properties(width=250, height=200)
+
+
 data = load_data()
 metrics = load_metrics()
 
+PAGES = ["Задача и данные", "Разведочный анализ", "Модели", "Результаты",
+         "Разбор ошибок", "Попробовать самому", "Выводы"]
 st.sidebar.title("💬 Тональность отзывов")
-page = st.sidebar.radio("Раздел", [
-    "1. Задача и данные",
-    "2. Разведочный анализ",
-    "3. Предобработка",
-    "4. Модели",
-    "5. Результаты",
-    "6. Разбор ошибок",
-    "7. Попробовать самому",
-    "8. Выводы",
-])
+page = st.sidebar.radio("Раздел", PAGES, format_func=lambda p: f"{PAGES.index(p) + 1}. {p}")
 
 # ---------------------------------------------------------------
-if page.startswith("1"):
+if page == "Задача и данные":
     st.title("Классификация русскоязычных отзывов на три класса тональности")
     st.markdown("""
 **Задача:** по тексту отзыва на товар определить его тональность — негатив, нейтрально или позитив.
@@ -96,7 +150,7 @@ if page.startswith("1"):
 
     st.subheader("Как выглядят отзывы")
     # типичные примеры из train - выбирали те, где метка однозначная
-    # (случайные примеры часто попадали на спорную разметку, она разобрана в разделе 6)
+    # (случайные примеры часто попадали на спорную разметку, она разобрана в "Разборе ошибок")
     examples = {
         0: ["Очень плохо, посылка не пришла, вернули не всю сумму денег, не советую!",
             "блузка пришла вообще другого размера,не того которого заказывала. в итоге очень велика. "
@@ -119,77 +173,95 @@ if page.startswith("1"):
                "но без катастрофы.")
 
 # ---------------------------------------------------------------
-elif page.startswith("2"):
+elif page == "Разведочный анализ":
     st.title("Разведочный анализ")
-    st.image("figures/classes.png")
+    counts, lengths, medians, top = eda_tables()
+
+    chart = alt.Chart(counts, title="Количество отзывов по классам").mark_bar().encode(
+        x=alt.X("выборка:N", sort=["train", "val", "test"], title=None, axis=alt.Axis(labelAngle=0)),
+        xOffset=alt.XOffset("класс:N", sort=ORDER),
+        y="отзывов:Q",
+        color=alt.Color("класс:N", scale=CLASS_COLOR),
+        tooltip=["выборка", "класс", "отзывов"],
+    ).properties(height=300)
+    st.altair_chart(chart, width="stretch")
     st.markdown("Классы **сбалансированы** — примерно по трети в каждой выборке. "
                 "Поэтому accuracy и macro-F1 почти совпадают, но основной метрикой берём macro-F1.")
 
-    c1, c2 = st.columns(2)
-    c1.image("figures/lengths.png")
-    c2.image("figures/lengths_box.png")
-    st.markdown("Отзывы короткие: медиана около 15 слов. **Негативные отзывы длиннее** — "
-                "людям есть что рассказать, когда что-то пошло не так.")
+    chart = alt.Chart(lengths, title="Длина отзыва в словах (до 80 слов)").mark_line(point=True).encode(
+        x=alt.X("длина:Q", title="слов в отзыве"),
+        y=alt.Y("доля:Q", title="доля отзывов класса", axis=alt.Axis(format="%")),
+        color=alt.Color("класс:N", scale=CLASS_COLOR),
+        tooltip=["класс", "длина", alt.Tooltip("доля:Q", format=".1%")],
+    ).properties(height=300).interactive()
+    st.altair_chart(chart, width="stretch")
+    st.markdown(f"Отзывы короткие: медиана {medians['позитив']:.0f} слов у позитивных, "
+                f"{medians['нейтрально']:.0f} у нейтральных и {medians['негатив']:.0f} у негативных. "
+                "**Негативные отзывы длиннее** — людям есть что рассказать, когда что-то пошло не так.")
 
-    st.image("figures/top_words.png")
+    st.subheader("Самые частые слова (леммы, без стоп-слов)")
+    cols = st.columns(3)
+    for col, cls in zip(cols, ORDER):
+        chart = alt.Chart(top[top["класс"] == cls], title=f"{EMOJI[cls]} {cls}").mark_bar(
+            color=CLASS_COLOR.range[ORDER.index(cls)]).encode(
+            x=alt.X("встречается:Q", title=None),
+            y=alt.Y("слово:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+            tooltip=["слово", "встречается"],
+        ).properties(height=380)
+        col.altair_chart(chart, width="stretch")
     st.markdown("""
 - **«не»** — самое частое слово во всех классах, но в негативе его в 3 раза больше, чем в позитиве.
   Хорошо, что не выкинули его со стоп-словами.
-- В негативе: *продавец, деньги, прийти, вернуть, спор, месяц* — товар не пришёл, открывали спор, возвращали деньги.
-- В позитиве: *хороший, качество, спасибо, доставка, отличный, рекомендовать, довольный*.
-- В нейтральном: *размер, но, маленький, короткий* — товар в целом ок, но есть претензии к посадке.
+- В негативе: *продавец, деньги, прийти, вернуть, спор* — товар не пришёл, открывали спор, возвращали деньги.
+- В позитиве: *хороший, качество, спасибо, доставка, отличный*.
+- В нейтральном: *размер, но, маленький* — товар в целом ок, но есть претензии к посадке.
   Частое **«но»** говорит о смешанных отзывах.
 """)
     st.info("Смайлы `)))` встречаются в 6.2% позитивных отзывов и только в 0.9% негативных, "
-            "`(((` — наоборот. Поэтому мы не выкидываем их при очистке, а заменяем на токены.")
+            "`(((` — наоборот. Поэтому при очистке мы не выкидываем их, а заменяем на токены.")
 
 # ---------------------------------------------------------------
-elif page.startswith("3"):
-    st.title("Предобработка")
-    st.markdown("""
-1. нижний регистр, `ё → е`, удаление ссылок
-2. смайлы `:)`, `)))` → `смайлпозитив`, `:(`, `(((` → `смайлнегатив`
-3. токенизация — оставляем только буквы и цифры
-4. **для SVM и LogReg:** лемматизация (pymorphy3) и удаление стоп-слов.
-   Слова **«не», «но», «без», «очень» не удаляем** — они меняют тональность
-5. **для LSTM:** без лемматизации и стоп-слов — нейросеть сама разберётся с формами слов
-""")
-    st.subheader("Как это работает")
-    text = st.text_area("Отзыв", "Платье НЕ понравилось((( Ткань тонкая, но цвет красивый :)")
-    st.markdown("**После очистки (вход LSTM):**")
-    st.code(clean_text(text), language=None)
-    st.markdown("**После лемматизации (вход TF-IDF):**")
-    st.code(preprocess_classic(text), language=None)
-
-# ---------------------------------------------------------------
-elif page.startswith("4"):
+elif page == "Модели":
     st.title("Модели")
     st.markdown("""
 ### Простой NLP: TF-IDF + линейные модели
+- текст лемматизируем (pymorphy3) и убираем стоп-слова, но **«не», «но», «без», «очень» оставляем** — они меняют тональность
 - **TF-IDF** по униграммам и биграммам (min_df=2, sublinear_tf) — биграммы ловят «не подойти», «не соответствовать»
 - **SVM** (LinearSVC) и **логистическая регрессия**
 - параметр регуляризации **C** подбирали по val, затем дообучали на train + val
 """)
     if metrics:
         tbl = pd.DataFrame(metrics).set_index("model")
-        cols = [c for c in ["best_C"] if c in tbl]
-        if cols:
-            st.dataframe(tbl.loc[["svm", "logreg"], cols].rename(index=MODEL_NAMES))
+        if "best_C" in tbl:
+            st.dataframe(tbl.loc[["svm", "logreg"], ["best_C"]].rename(index=MODEL_NAMES))
     st.markdown("""
 ### Продвинутый NLP: BiLSTM
+- на вход — токены без лемматизации: нейросеть сама разберётся с формами слов
 - словарь — все слова, которые встретились в train хотя бы 2 раза (16.7 тыс.), остальные → `<unk>`
 - эмбеддинги 128, учатся с нуля вместе с моделью
 - двунаправленный LSTM, 128 нейронов в каждую сторону
 - поверх выходов LSTM — **mean + max pooling**, dropout 0.3, линейный слой на 3 класса
 - Adam, lr = 0.002, batch 128, **ранняя остановка** по macro-F1 на val
 """)
-    if Path("figures/lstm_history.png").exists():
-        st.image("figures/lstm_history.png")
+    hist_path = Path("results/lstm_history.csv")
+    if hist_path.exists():
+        h = pd.read_csv(hist_path)
+        loss = h.melt("epoch", ["train_loss", "val_loss"], var_name="выборка", value_name="loss")
+        loss["выборка"] = loss["выборка"].str.replace("_loss", "")
+        c1, c2 = st.columns(2)
+        c1.altair_chart(alt.Chart(loss, title="loss").mark_line(point=True).encode(
+            x=alt.X("epoch:O", title="эпоха"), y=alt.Y("loss:Q", scale=alt.Scale(zero=False)),
+            color="выборка:N", tooltip=["epoch", "выборка", alt.Tooltip("loss:Q", format=".4f")],
+        ).properties(height=280), width="stretch")
+        c2.altair_chart(alt.Chart(h, title="macro-F1 на val").mark_line(point=True, color="#5cb85c").encode(
+            x=alt.X("epoch:O", title="эпоха"), y=alt.Y("val_f1:Q", title="macro-F1", scale=alt.Scale(zero=False)),
+            tooltip=["epoch", alt.Tooltip("val_f1:Q", format=".4f")],
+        ).properties(height=280), width="stretch")
         st.caption("После 3-й эпохи loss на val начинает расти — модель переобучается, "
                    "поэтому берём веса с лучшей эпохи.")
 
 # ---------------------------------------------------------------
-elif page.startswith("5"):
+elif page == "Результаты":
     st.title("Результаты на test (5 000 отзывов)")
     if not metrics:
         st.error("Нет результатов — сначала запустите train_classic.py и train_lstm.py")
@@ -199,6 +271,7 @@ elif page.startswith("5"):
     per_class = pd.DataFrame(tbl["f1_per_class"].tolist())
     tbl = pd.concat([tbl[["model", "accuracy", "macro_f1", "train_time_sec"]], per_class], axis=1)
     tbl["model"] = tbl["model"].map(MODEL_NAMES)
+    long = tbl.melt("model", ORDER, var_name="класс", value_name="F1")
     tbl = tbl.rename(columns={"model": "модель", "macro_f1": "macro-F1",
                               "train_time_sec": "обучение, с", "негатив": "F1 негатив",
                               "нейтрально": "F1 нейтрально", "позитив": "F1 позитив"})
@@ -206,15 +279,21 @@ elif page.startswith("5"):
     styled = (tbl.set_index("модель").style
               .format("{:.3f}", subset=score_cols).format("{:.0f}", subset=["обучение, с"])
               .highlight_max(subset=score_cols, props="font-weight: bold; color: #2e7d32"))
-    st.dataframe(styled, use_container_width=True)
+    st.dataframe(styled, width="stretch")
 
-    st.bar_chart(tbl.set_index("модель")[["F1 негатив", "F1 нейтрально", "F1 позитив"]], stack=False,
-                 color=["#d9534f", "#9e9e9e", "#5cb85c"])
+    chart = alt.Chart(long, title="F1 по классам").mark_bar().encode(
+        x=alt.X("model:N", title=None, sort=list(MODEL_NAMES.values()), axis=alt.Axis(labelAngle=0)),
+        xOffset=alt.XOffset("класс:N", sort=ORDER),
+        y=alt.Y("F1:Q", scale=alt.Scale(domain=[0, 1])),
+        color=alt.Color("класс:N", scale=CLASS_COLOR),
+        tooltip=["model", "класс", alt.Tooltip("F1:Q", format=".3f")],
+    ).properties(height=300)
+    st.altair_chart(chart, width="stretch")
 
     st.subheader("Матрицы ошибок")
-    cols = st.columns(len(metrics))
-    for col, m in zip(cols, metrics):
-        col.image(f"figures/cm_{m['model']}.png")
+    st.caption("Доля от отзывов каждого класса; наведите на клетку, чтобы увидеть число отзывов.")
+    charts = [cm_chart(m["model"], m["macro_f1"]) for m in metrics]
+    st.altair_chart(alt.hconcat(*charts, spacing=40), width="content")
     st.markdown("Позитив модели узнают хорошо (F1 ≈ 0.87). Почти все ошибки — **на границе с нейтральным "
                 "классом**: нейтральное путают и с негативом, и с позитивом. "
                 "Негатив с позитивом путаются редко.")
@@ -222,9 +301,14 @@ elif page.startswith("5"):
     st.subheader("Самые важные слова (логистическая регрессия)")
     top = pd.read_csv("results/logreg_top_words.csv")
     cols = st.columns(3)
-    for col, cls in zip(cols, ["негатив", "нейтрально", "позитив"]):
-        col.markdown(f"**{EMOJI[cls]} {cls}**")
-        col.dataframe(top[top["класс"] == cls][["слово", "вес"]].head(15), hide_index=True)
+    for col, cls in zip(cols, ORDER):
+        chart = alt.Chart(top[top["класс"] == cls].head(15), title=f"{EMOJI[cls]} {cls}").mark_bar(
+            color=CLASS_COLOR.range[ORDER.index(cls)]).encode(
+            x=alt.X("вес:Q", title="вес в модели"),
+            y=alt.Y("слово:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+            tooltip=["слово", "вес"],
+        ).properties(height=380)
+        col.altair_chart(chart, width="stretch")
     st.markdown("""
 - биграммы сработали: *не вернуть, не соответствовать, не рекомендовать* — сильные признаки негатива
 - в нейтральном классе есть **«три звезды»** и **«троечка»** — похоже, нейтральные отзывы это оценки на 3 звезды.
@@ -233,7 +317,7 @@ elif page.startswith("5"):
 """)
 
 # ---------------------------------------------------------------
-elif page.startswith("6"):
+elif page == "Разбор ошибок":
     st.title("Разбор ошибок")
     available = [m["model"] for m in metrics]
     name = st.selectbox("Модель", available, format_func=MODEL_NAMES.get, index=len(available) - 1)
@@ -246,8 +330,8 @@ elif page.startswith("6"):
     st.dataframe(pd.crosstab(errors["правильно"], errors["модель"]))
 
     c1, c2 = st.columns(2)
-    true_cls = c1.selectbox("На самом деле", ["негатив", "нейтрально", "позитив"])
-    pred_cls = c2.selectbox("Модель сказала", ["позитив", "нейтрально", "негатив"])
+    true_cls = c1.selectbox("На самом деле", ORDER)
+    pred_cls = c2.selectbox("Модель сказала", ORDER[::-1])
     sub = errors[(errors["правильно"] == true_cls) & (errors["модель"] == pred_cls)]
     n = min(10, len(sub))
     if n == 0:
@@ -300,7 +384,7 @@ elif page.startswith("6"):
                 "на самом деле ошибки разметки.")
 
 # ---------------------------------------------------------------
-elif page.startswith("7"):
+elif page == "Попробовать самому":
     st.title("Попробовать самому")
     text = st.text_area("Напишите отзыв", "Шли долго, но платье отличное, размер подошёл")
     if st.button("Определить тональность", type="primary") and text.strip():
@@ -324,7 +408,7 @@ elif page.startswith("7"):
         st.code(ex, language=None)
 
 # ---------------------------------------------------------------
-elif page.startswith("8"):
+elif page == "Выводы":
     st.title("Выводы")
     if metrics:
         best = max(metrics, key=lambda m: m["macro_f1"])
