@@ -1,9 +1,11 @@
 # Классификация русскоязычных отзывов на три класса тональности
 
 Датасет: [ImpulseLeap/ru-comments-classification](https://huggingface.co/datasets/ImpulseLeap/ru-comments-classification)
-(отзывы на одежду с маркетплейса; 0 — негатив, 1 — нейтрально, 2 — позитив)
+(отзывы на одежду с маркетплейса; 0 — негатив, 1 — нейтрально, 2 — позитив).
+В карточке датасета источник не указан, но по текстам это почти наверняка **AliExpress**:
+«Али» / «Алиэкспресс» упоминается в ~1 270 отзывах, «спор» с продавцом — в ~3 460, а Wildberries и Ozon — ни разу.
 
-Презентация: **https://ru-reviews-sentiment.streamlit.app**
+Презентация: **https://ru-reviews-sentiment.streamlit.app** (та же презентация на PHP — в папке `php_site/`, см. ниже)
 
 ## Результаты на test (5 000 отзывов)
 
@@ -45,5 +47,17 @@ python 3_train_classic.py  # TF-IDF + SVM и LogReg -> models/, results/
 python 4_train_lstm.py  # BiLSTM (на CPU ~6-7 минут)
 streamlit run app.py       # презентация
 ```
+
+### Версия презентации на PHP
+
+Те же 7 слайдов: графики рисуются в SVG прямо на PHP (без внешних библиотек), демо вызывает `predict.py`,
+потому что модели обучены на Python. Нужен PHP 8+ и Python с библиотеками из `requirements.txt`.
+
+```
+python php_site/export_data.py      # данные для графиков -> php_site/data.json (уже лежит в репозитории)
+php -S localhost:8080 -t php_site   # открыть http://localhost:8080, листать стрелками ← →
+```
+
+Если Python запускается не командой `python`, путь к нему задаётся переменной окружения `PYTHON`.
 
 Или открыть `project.ipynb` и выполнить все ячейки по порядку (нужен ещё `pip install jupyter`).
