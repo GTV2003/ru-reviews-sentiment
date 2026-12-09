@@ -1,5 +1,5 @@
 # EDA по датасету отзывов, картинки сохраняются в figures/
-# запускать после make_splits.py
+# запускать после 1_make_splits.py
 
 from collections import Counter
 from pathlib import Path

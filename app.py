@@ -45,7 +45,7 @@ def load_metrics():
 
 @st.cache_resource
 def load_models():
-    # joblib-файлы мы сохранили сами в train_classic.py, поэтому грузим без опаски
+    # joblib-файлы мы сохранили сами в 3_train_classic.py, поэтому грузим без опаски
     models = {n: joblib.load(f"models/{n}.joblib") for n in ["svm", "logreg"]}
     try:
         from lstm_model import load_trained
@@ -257,7 +257,7 @@ elif page == "Модели":
 elif page == "Результаты":
     st.title("Результаты на test (5 000 отзывов)")
     if not metrics:
-        st.error("Нет результатов — сначала запустите train_classic.py и train_lstm.py")
+        st.error("Нет результатов — сначала запустите 3_train_classic.py и 4_train_lstm.py")
         st.stop()
 
     tbl = pd.DataFrame(metrics)

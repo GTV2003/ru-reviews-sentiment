@@ -24,11 +24,11 @@ EDA, подбор гиперпараметров и обучение SVM / ло�
 | этап | файл |
 |---|---|
 | 1. Предобработка: очистка, токенизация, лемматизация | `preprocessing.py` |
-| 1. Загрузка данных, удаление дублей и утечек, разбиение train / val / test | `make_splits.py` |
-| Разведочный анализ | `eda.py` |
-| 2. Простой NLP: TF-IDF + SVM и логистическая регрессия, подбор C | `train_classic.py` |
+| 1. Загрузка данных, удаление дублей и утечек, разбиение train / val / test | `1_make_splits.py` |
+| Разведочный анализ | `2_eda.py` |
+| 2. Простой NLP: TF-IDF + SVM и логистическая регрессия, подбор C | `3_train_classic.py` |
 | 3. Продвинутый NLP: модель BiLSTM | `lstm_model.py` |
-| 3. Обучение LSTM с ранней остановкой | `train_lstm.py` |
+| 3. Обучение LSTM с ранней остановкой | `4_train_lstm.py` |
 | Метрики и матрицы ошибок (одинаково для всех моделей) | `evaluate.py` |
 | 4. Презентация в Streamlit (интерактивные графики на Altair) | `app.py`, `conclusions.md` |
 
@@ -39,10 +39,10 @@ EDA, подбор гиперпараметров и обучение SVM / ло�
 
 ```
 pip install -r requirements.txt
-python make_splits.py      # скачать данные и разбить на train/val/test -> data/
-python eda.py              # графики -> figures/
-python train_classic.py    # TF-IDF + SVM и LogReg -> models/, results/
-python train_lstm.py       # BiLSTM (на CPU ~6-7 минут)
+python 1_make_splits.py  # скачать данные и разбить на train/val/test -> data/
+python 2_eda.py  # графики -> figures/
+python 3_train_classic.py  # TF-IDF + SVM и LogReg -> models/, results/
+python 4_train_lstm.py  # BiLSTM (на CPU ~6-7 минут)
 streamlit run app.py       # презентация
 ```
 

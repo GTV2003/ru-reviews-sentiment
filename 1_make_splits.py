@@ -1,6 +1,6 @@
 """Скачивает датасет, чистит его и сохраняет одинаковое для всех разбиение.
 
-Запуск:  python make_splits.py
+Запуск:  python 1_make_splits.py
 Результат: data/train.parquet, data/val.parquet, data/test.parquet
 
 Колонки: text (исходный текст), label (0/1/2), text_clean, text_lemma.
