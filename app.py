@@ -17,6 +17,15 @@ MODEL_NAMES = {"svm": "TF-IDF + SVM", "logreg": "TF-IDF + LogReg", "lstm": "BiLS
 EMOJI = {"негатив": "🔴", "нейтрально": "⚪", "позитив": "🟢"}
 ORDER = ["негатив", "нейтрально", "позитив"]
 CLASS_COLOR = alt.Scale(domain=ORDER, range=["#d9534f", "#9e9e9e", "#5cb85c"])
+# pymorphy приводит "деньги" к "деньга" - на графиках показываем по-человечески
+NICE_WORD = {"деньга": "деньги", "деньга вернуть": "деньги вернуть"}
+
+
+def big(chart):
+    # крупные подписи на графиках - для проектора
+    return (chart.configure_axis(labelFontSize=18, titleFontSize=18)
+            .configure_title(fontSize=22, subtitleFontSize=18)
+            .configure_legend(labelFontSize=18, titleFontSize=18))
 
 
 @st.cache_data
@@ -87,7 +96,7 @@ def eda_tables():
         for t in train.loc[train["label"].map(LABELS) == cls, "text_lemma"]:
             words.update(t.split())
         for w, n in words.most_common(15):
-            top.append({"класс": cls, "слово": w, "встречается": n})
+            top.append({"класс": cls, "слово": NICE_WORD.get(w, w), "встречается": n})
     return counts, lengths, medians, pd.DataFrame(top)
 
 
@@ -112,12 +121,12 @@ def cm_chart(name, f1):
     tooltip = ["на самом деле", "предсказано", "отзывов", alt.Tooltip("доля:Q", format=".1%")]
     heat = base.mark_rect().encode(color=alt.Color("доля:Q", scale=alt.Scale(scheme="blues", domain=[0, 1]),
                                                    legend=None), tooltip=tooltip)
-    text = base.mark_text(fontSize=15).encode(
+    text = base.mark_text(fontSize=21).encode(
         text=alt.Text("доля:Q", format=".0%"),
         color=alt.condition(alt.datum["доля"] > 0.5, alt.value("white"), alt.value("black")),
         tooltip=tooltip,
     )
-    return (heat + text).properties(width=250, height=200)
+    return (heat + text).properties(width=290, height=230)
 
 
 data = load_data()
@@ -137,6 +146,8 @@ page = st.sidebar.radio("Раздел", PAGES, key="page", format_func=lambda p:
 # ---------------------------------------------------------------
 if page == "Задача и данные":
     st.title("Классификация русскоязычных отзывов на три класса тональности")
+    st.markdown("**Габараев Владимир, Глухарев Тихон, Головачев Егор, Кобелев Иван, Овсяник Геннадий**")
+    st.divider()
     st.markdown("""
 **Задача:** по тексту отзыва определить тональность — негатив, нейтрально или позитив.
 Пригодится для мониторинга отзывов на маркетплейсе и поиска проблемных товаров и продавцов.
@@ -148,7 +159,7 @@ if page == "Задача и данные":
     c1.metric("train — обучаем", f"{len(data['train']):,}".replace(",", " "))
     c2.metric("val — подбираем параметры", f"{len(data['val']):,}".replace(",", " "))
     c3.metric("test — итоговая оценка", f"{len(data['test']):,}".replace(",", " "))
-    st.caption("Убрали пустые тексты, 856 дубликатов и 123 отзыва, которые повторялись в test.")
+    st.markdown("Убрали пустые тексты, 856 дубликатов и 123 отзыва, которые повторялись в test.")
 
     st.subheader("Как выглядят отзывы")
     # типичные примеры из train - выбирали те, где метка однозначная
@@ -166,7 +177,7 @@ if page == "Задача и данные":
         col.markdown(f"**{EMOJI[LABELS[lbl]]} {LABELS[lbl]}**")
         for t in texts:
             col.markdown(f"> {t}")
-    st.caption("Нейтральный — это не «без эмоций», а скорее «3 звезды»: товар так себе, но без катастрофы.")
+    st.markdown("Нейтральный — это не «без эмоций», а скорее «3 звезды»: товар так себе, но без катастрофы.")
 
 # ---------------------------------------------------------------
 elif page == "Разведочный анализ":
@@ -181,7 +192,7 @@ elif page == "Разведочный анализ":
         tooltip=["выборка", "класс", "отзывов"],
     ).properties(height=280)
     c1, c2 = st.columns(2)
-    c1.altair_chart(chart, width="stretch")
+    c1.altair_chart(big(chart), width="stretch")
     c1.markdown("Классы **сбалансированы**, основная метрика — macro-F1.")
 
     chart = alt.Chart(lengths, title="Длина отзыва в словах").mark_line(point=True).encode(
@@ -190,7 +201,7 @@ elif page == "Разведочный анализ":
         color=alt.Color("класс:N", scale=CLASS_COLOR, legend=None),
         tooltip=["класс", "длина", alt.Tooltip("доля:Q", format=".1%")],
     ).properties(height=280).interactive()
-    c2.altair_chart(chart, width="stretch")
+    c2.altair_chart(big(chart), width="stretch")
     c2.markdown(f"Отзывы короткие (медиана {medians['позитив']:.0f}–{medians['негатив']:.0f} слов), "
                 "**негативные длиннее**.")
 
@@ -200,10 +211,10 @@ elif page == "Разведочный анализ":
         chart = alt.Chart(top[top["класс"] == cls], title=f"{EMOJI[cls]} {cls}").mark_bar(
             color=CLASS_COLOR.range[ORDER.index(cls)]).encode(
             x=alt.X("встречается:Q", title=None),
-            y=alt.Y("слово:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+            y=alt.Y("слово:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220, labelOverlap=False)),
             tooltip=["слово", "встречается"],
-        ).properties(height=340)
-        col.altair_chart(chart, width="stretch")
+        ).properties(height=540)
+        col.altair_chart(big(chart), width="stretch")
     st.markdown("""
 - **«не»** в негативе встречается в 3 раза чаще, чем в позитиве, поэтому мы не удаляем его вместе со стоп-словами
 - негатив — про недоставку и возврат денег (*продавец, деньги, вернуть, спор*), нейтральное — про размер (*размер, но, маленький*)
@@ -232,14 +243,14 @@ elif page == "Модели":
         loss = h.melt("epoch", ["train_loss", "val_loss"], var_name="выборка", value_name="loss")
         loss["выборка"] = loss["выборка"].str.replace("_loss", "")
         c1, c2 = st.columns(2)
-        c1.altair_chart(alt.Chart(loss, title="loss").mark_line(point=True).encode(
+        c1.altair_chart(big(alt.Chart(loss, title="loss").mark_line(point=True).encode(
             x=alt.X("epoch:O", title="эпоха"), y=alt.Y("loss:Q", scale=alt.Scale(zero=False)),
             color="выборка:N", tooltip=["epoch", "выборка", alt.Tooltip("loss:Q", format=".4f")],
-        ).properties(height=280), width="stretch")
-        c2.altair_chart(alt.Chart(h, title="macro-F1 на val").mark_line(point=True, color="#5cb85c").encode(
+        ).properties(height=280)), width="stretch")
+        c2.altair_chart(big(alt.Chart(h, title="macro-F1 на val").mark_line(point=True, color="#5cb85c").encode(
             x=alt.X("epoch:O", title="эпоха"), y=alt.Y("val_f1:Q", title="macro-F1", scale=alt.Scale(zero=False)),
             tooltip=["epoch", alt.Tooltip("val_f1:Q", format=".4f")],
-        ).properties(height=280), width="stretch")
+        ).properties(height=280)), width="stretch")
         st.markdown("Уже после 2-й эпохи качество на val падает — модель переобучается, берём веса 2-й эпохи.")
 
 # ---------------------------------------------------------------
@@ -257,31 +268,39 @@ elif page == "Результаты":
                               "train_time_sec": "обучение, с", "негатив": "F1 негатив",
                               "нейтрально": "F1 нейтрально", "позитив": "F1 позитив"})
     score_cols = ["accuracy", "macro-F1", "F1 негатив", "F1 нейтрально", "F1 позитив"]
-    styled = (tbl.set_index("модель").style
-              .format("{:.3f}", subset=score_cols).format("{:.0f}", subset=["обучение, с"])
-              .highlight_max(subset=score_cols, props="font-weight: bold; color: #2e7d32"))
-    st.dataframe(styled, width="stretch")
+    # таблица markdown-ом: она масштабируется вместе с основным шрифтом, лучшее значение - жирным
+    cols = ["модель"] + score_cols + ["обучение, с"]
+    lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+    for _, r in tbl.iterrows():
+        cells = [r["модель"]]
+        for c in score_cols:
+            v = f"{r[c]:.3f}"
+            cells.append(f"**{v}**" if r[c] == tbl[c].max() else v)
+        cells.append(f"{r['обучение, с']:.0f}")
+        lines.append("| " + " | ".join(cells) + " |")
+    st.markdown("\n".join(lines))
     st.markdown("**Все три модели ≈ 0.75 macro-F1**, разница меньше 0.01. "
                 "LSTM учится в сотни раз дольше, но не выигрывает.")
 
     st.subheader("Матрицы ошибок")
-    st.caption("Доля от отзывов каждого класса; наведите на клетку, чтобы увидеть число отзывов.")
+    st.markdown("Доля от отзывов каждого класса; наведите на клетку, чтобы увидеть число отзывов.")
     charts = [cm_chart(m["model"], m["macro_f1"]) for m in metrics]
-    st.altair_chart(alt.hconcat(*charts, spacing=40), width="content")
+    st.altair_chart(big(alt.hconcat(*charts, spacing=50)), width="content")
     st.markdown("Позитив узнают хорошо (F1 ≈ 0.87). Ошибки — **на границе с нейтральным классом**, "
                 "негатив с позитивом путаются редко.")
 
     st.subheader("Самые важные слова (логистическая регрессия)")
     top = pd.read_csv("results/logreg_top_words.csv")
+    top["слово"] = top["слово"].replace(NICE_WORD)
     cols = st.columns(3)
     for col, cls in zip(cols, ORDER):
         chart = alt.Chart(top[top["класс"] == cls].head(15), title=f"{EMOJI[cls]} {cls}").mark_bar(
             color=CLASS_COLOR.range[ORDER.index(cls)]).encode(
             x=alt.X("вес:Q", title="вес в модели"),
-            y=alt.Y("слово:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220)),
+            y=alt.Y("слово:N", sort="-x", title=None, axis=alt.Axis(labelLimit=220, labelOverlap=False)),
             tooltip=["слово", "вес"],
-        ).properties(height=340)
-        col.altair_chart(chart, width="stretch")
+        ).properties(height=540)
+        col.altair_chart(big(chart), width="stretch")
     st.markdown("""
 - пары слов сработали: *не вернуть, не соответствовать, не рекомендовать* — сильные признаки негатива
 - у нейтрального класса есть **«три звезды»** и **«троечка»** — нейтральные отзывы, похоже, это оценки на 3 звезды
@@ -321,7 +340,7 @@ elif page == "Разбор ошибок":
                                 for n in ["svm", "logreg", "lstm"] if n in res)
             st.markdown(f"**В датасете:** {EMOJI.get(lbl, '')} {lbl}")
             st.markdown(preds)
-            st.caption(comment)
+            st.markdown(f"*{comment}*")
     st.markdown("Часть «ошибок» на test — на самом деле ошибки разметки. "
                 "Поэтому качество и упирается примерно в 0.75.")
 
@@ -358,13 +377,13 @@ elif page == "Попробовать самому":
             if proba is not None:
                 for i, p in enumerate(proba):
                     col.progress(float(p), text=f"{LABELS[i]}: {p:.0%}")
-        st.caption("У LinearSVC нет вероятностей, поэтому показываем только класс.")
+        st.markdown("У LinearSVC нет вероятностей, поэтому показываем только класс.")
 
     st.markdown("Примеры для проверки:")
     for ex in ["Пришло через два месяца, размер не тот, деньги вернули",
                "Ну просто супер, рукав порвался на второй день"]:
         st.code(ex, language=None)
-    st.caption("Второй пример — ирония: все три модели считают его позитивным.")
+    st.markdown("Второй пример — ирония: все три модели считают его позитивным.")
 
 # ---------------------------------------------------------------
 elif page == "Выводы":
